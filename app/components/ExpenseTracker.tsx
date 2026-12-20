@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 
 type TransactionType = "income" | "expense";
 
@@ -11,6 +11,7 @@ interface Transaction {
   type: TransactionType;
   category: string;
   date: string;
+  created_at?: string;
 }
 
 interface ExpenseTrackerProps {
@@ -30,23 +31,39 @@ export default function ExpenseTracker({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [filterCategory, setFilterCategory] = useState("All");
-  const [loaded, setLoaded] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Page load වෙද්දී localStorage එකෙන් data ගන්න
-  useEffect(() => {
-    const saved = localStorage.getItem("expense-tracker-data");
-    if (saved) {
-      setTransactions(JSON.parse(saved));
+  const loadTransactions = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch("/api", { cache: "no-store" });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to load transactions");
+      }
+      const rows: Transaction[] = Array.isArray(data.expenses)
+        ? data.expenses.map((row: Transaction) => ({
+            ...row,
+            amount: Number(row.amount),
+            type: row.type === "income" ? "income" : "expense",
+          }))
+        : [];
+      setTransactions(rows);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Could not load transactions"
+      );
+    } finally {
+      setLoading(false);
     }
-    setLoaded(true);
   }, []);
 
-  // Transactions වෙනස් වෙන හැම වෙලාවකම localStorage එකේ save කරන්න
   useEffect(() => {
-    if (loaded && !readonlyMode) {
-      localStorage.setItem("expense-tracker-data", JSON.stringify(transactions));
-    }
-  }, [transactions, loaded, readonlyMode]);
+    loadTransactions();
+  }, [loadTransactions]);
 
   const resetForm = () => {
     setTitle("");
@@ -56,41 +73,91 @@ export default function ExpenseTracker({
     setEditingId(null);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (readonlyMode) return;
+    if (readonlyMode || submitting) return;
+
     const numericAmount = parseFloat(amount);
     if (!title.trim() || isNaN(numericAmount) || numericAmount <= 0) return;
 
-    if (editingId) {
-      setTransactions((prev) =>
-        prev.map((tx) =>
-          tx.id === editingId
-            ? {
-                ...tx,
-                title: title.trim(),
-                amount: numericAmount,
-                type,
-                category,
-              }
-            : tx
-        )
-      );
+    setSubmitting(true);
+    setErrorMsg(null);
+
+    try {
+      const isoDate = new Date().toISOString().split("T")[0];
+
+      if (editingId) {
+        // දැනට /api route එකේ PATCH නැති නිසා edit සඳහා පරණ record එක delete කර අලුත් එක insert කරයි
+        const delRes = await fetch(
+          `/api?id=${encodeURIComponent(editingId)}`,
+          { method: "DELETE" }
+        );
+        const delData = await delRes.json();
+        if (!delRes.ok) {
+          throw new Error(delData.error || "Failed to update transaction");
+        }
+
+        const postRes = await fetch("/api", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: title.trim(),
+            amount: numericAmount,
+            type,
+            category,
+            date: isoDate,
+          }),
+        });
+        const postData = await postRes.json();
+        if (!postRes.ok) {
+          throw new Error(postData.error || "Failed to save updated transaction");
+        }
+
+        const updatedTx: Transaction = {
+          ...postData.expense,
+          amount: Number(postData.expense.amount),
+          type: postData.expense.type === "income" ? "income" : "expense",
+        };
+
+        setTransactions((prev) => [
+          updatedTx,
+          ...prev.filter((tx) => tx.id !== editingId),
+        ]);
+        resetForm();
+        return;
+      }
+
+      const res = await fetch("/api", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: title.trim(),
+          amount: numericAmount,
+          type,
+          category,
+          date: isoDate,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to add transaction");
+      }
+
+      const newTx: Transaction = {
+        ...data.expense,
+        amount: Number(data.expense.amount),
+        type: data.expense.type === "income" ? "income" : "expense",
+      };
+
+      setTransactions((prev) => [newTx, ...prev]);
       resetForm();
-      return;
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Operation failed"
+      );
+    } finally {
+      setSubmitting(false);
     }
-
-    const newTx: Transaction = {
-      id: crypto.randomUUID(),
-      title: title.trim(),
-      amount: numericAmount,
-      type,
-      category,
-      date: new Date().toLocaleDateString("en-LK"),
-    };
-
-    setTransactions((prev) => [newTx, ...prev]);
-    resetForm();
   };
 
   const handleStartEdit = (tx: Transaction) => {
@@ -102,15 +169,33 @@ export default function ExpenseTracker({
     setCategory(tx.category);
   };
 
-  const handleDelete = (id: string) => {
-    if (readonlyMode) return;
-    setTransactions((prev) => prev.filter((tx) => tx.id !== id));
-    if (editingId === id) {
-      resetForm();
+  const handleDelete = async (id: string) => {
+    if (readonlyMode || submitting) return;
+    setSubmitting(true);
+    setErrorMsg(null);
+
+    try {
+      const res = await fetch(`/api?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to delete transaction");
+      }
+
+      setTransactions((prev) => prev.filter((tx) => tx.id !== id));
+      if (editingId === id) {
+        resetForm();
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Delete failed"
+      );
+    } finally {
+      setSubmitting(false);
     }
   };
 
-  // Transactions ටික CSV file එකක් විදිහට download කරනවා
   const handleExportCSV = () => {
     if (transactions.length === 0) return;
 
@@ -137,7 +222,6 @@ export default function ExpenseTracker({
     URL.revokeObjectURL(url);
   };
 
-  // Search සහ Category අනුව filter කරනවා
   const filteredTransactions = transactions.filter((tx) => {
     const matchesSearch = tx.title
       .toLowerCase()
@@ -157,7 +241,6 @@ export default function ExpenseTracker({
 
   const balance = totalIncome - totalExpense;
 
-  // Category අනුව expense totals සහ percentage ගණනය
   const categoryBreakdown = CATEGORIES.map((cat) => {
     const catTotal = transactions
       .filter((tx) => tx.type === "expense" && tx.category === cat)
@@ -186,6 +269,19 @@ export default function ExpenseTracker({
           </span>
         )}
       </div>
+
+      {errorMsg && (
+        <div className="flex items-center justify-between rounded-xl bg-rose-950/70 px-4 py-2.5 text-xs text-rose-200 ring-1 ring-rose-500/40">
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            onClick={loadTransactions}
+            className="ml-3 rounded-lg bg-rose-800 px-2.5 py-1 font-medium text-white hover:bg-rose-700"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* Summary Cards */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -248,15 +344,19 @@ export default function ExpenseTracker({
         </div>
       )}
 
-      {/* Add / Edit Transaction Form (hidden in readonlyMode) */}
+      {/* Add / Edit Transaction Form */}
       {!readonlyMode && (
-        <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <form
+          onSubmit={handleSubmit}
+          className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+        >
           <input
             type="text"
             placeholder="Title (e.g., Lunch, Salary)"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            className="rounded-xl bg-zinc-800 px-4 py-2.5 text-sm outline-none ring-zinc-700 focus:ring-2"
+            disabled={submitting}
+            className="rounded-xl bg-zinc-800 px-4 py-2.5 text-sm outline-none ring-zinc-700 focus:ring-2 disabled:opacity-50"
           />
           <input
             type="number"
@@ -264,12 +364,14 @@ export default function ExpenseTracker({
             placeholder="Amount (Rs.)"
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
-            className="rounded-xl bg-zinc-800 px-4 py-2.5 text-sm outline-none ring-zinc-700 focus:ring-2"
+            disabled={submitting}
+            className="rounded-xl bg-zinc-800 px-4 py-2.5 text-sm outline-none ring-zinc-700 focus:ring-2 disabled:opacity-50"
           />
           <select
             value={type}
             onChange={(e) => setType(e.target.value as TransactionType)}
-            className="rounded-xl bg-zinc-800 px-4 py-2.5 text-sm outline-none ring-zinc-700 focus:ring-2"
+            disabled={submitting}
+            className="rounded-xl bg-zinc-800 px-4 py-2.5 text-sm outline-none ring-zinc-700 focus:ring-2 disabled:opacity-50"
           >
             <option value="expense">Expense</option>
             <option value="income">Income</option>
@@ -277,7 +379,8 @@ export default function ExpenseTracker({
           <select
             value={category}
             onChange={(e) => setCategory(e.target.value)}
-            className="rounded-xl bg-zinc-800 px-4 py-2.5 text-sm outline-none ring-zinc-700 focus:ring-2"
+            disabled={submitting}
+            className="rounded-xl bg-zinc-800 px-4 py-2.5 text-sm outline-none ring-zinc-700 focus:ring-2 disabled:opacity-50"
           >
             {CATEGORIES.map((cat) => (
               <option key={cat} value={cat}>
@@ -286,18 +389,24 @@ export default function ExpenseTracker({
             ))}
           </select>
 
-          <div className="sm:col-span-2 flex gap-2">
+          <div className="flex gap-2 sm:col-span-2">
             <button
               type="submit"
-              className="flex-1 rounded-xl bg-amber-500 py-2.5 text-sm font-semibold text-black transition hover:bg-amber-400 active:scale-[0.99]"
+              disabled={submitting}
+              className="flex-1 rounded-xl bg-amber-500 py-2.5 text-sm font-semibold text-black transition hover:bg-amber-400 active:scale-[0.99] disabled:opacity-60"
             >
-              {editingId ? "Update Transaction" : "Add Transaction"}
+              {submitting
+                ? "Saving..."
+                : editingId
+                  ? "Update Transaction"
+                  : "Add Transaction"}
             </button>
             {editingId && (
               <button
                 type="button"
                 onClick={resetForm}
-                className="rounded-xl bg-zinc-700 px-4 py-2.5 text-sm font-medium text-zinc-200 transition hover:bg-zinc-600"
+                disabled={submitting}
+                className="rounded-xl bg-zinc-700 px-4 py-2.5 text-sm font-medium text-zinc-200 transition hover:bg-zinc-600 disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -339,11 +448,20 @@ export default function ExpenseTracker({
           <h2 className="text-sm font-semibold text-zinc-400">
             Recent Transactions
           </h2>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
             <span className="text-xs text-zinc-500">
               Showing {filteredTransactions.length} of {transactions.length}
             </span>
             <button
+              type="button"
+              onClick={loadTransactions}
+              disabled={loading}
+              className="rounded-lg bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-300 transition hover:bg-zinc-700 disabled:opacity-40"
+            >
+              Refresh
+            </button>
+            <button
+              type="button"
               onClick={handleExportCSV}
               disabled={transactions.length === 0}
               className="rounded-lg bg-zinc-700 px-3 py-1 text-xs font-medium text-emerald-300 transition hover:bg-emerald-600 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
@@ -353,7 +471,11 @@ export default function ExpenseTracker({
           </div>
         </div>
 
-        {transactions.length === 0 ? (
+        {loading ? (
+          <p className="rounded-xl bg-zinc-800/50 py-6 text-center text-sm text-zinc-400">
+            Loading from Supabase...
+          </p>
+        ) : transactions.length === 0 ? (
           <p className="rounded-xl bg-zinc-800/50 py-6 text-center text-sm text-zinc-500">
             No transactions yet. Add one above!
           </p>
@@ -381,7 +503,9 @@ export default function ExpenseTracker({
                 <div className="flex items-center gap-2">
                   <span
                     className={`mr-1 font-mono text-sm font-semibold ${
-                      tx.type === "income" ? "text-emerald-400" : "text-rose-400"
+                      tx.type === "income"
+                        ? "text-emerald-400"
+                        : "text-rose-400"
                     }`}
                   >
                     {tx.type === "income" ? "+" : "-"}
@@ -390,14 +514,18 @@ export default function ExpenseTracker({
                   {!readonlyMode && (
                     <>
                       <button
+                        type="button"
                         onClick={() => handleStartEdit(tx)}
-                        className="rounded-lg bg-zinc-700 px-2.5 py-1 text-xs text-amber-300 transition hover:bg-amber-500 hover:text-black"
+                        disabled={submitting}
+                        className="rounded-lg bg-zinc-700 px-2.5 py-1 text-xs text-amber-300 transition hover:bg-amber-500 hover:text-black disabled:opacity-50"
                       >
                         Edit
                       </button>
                       <button
+                        type="button"
                         onClick={() => handleDelete(tx.id)}
-                        className="rounded-lg bg-zinc-700 px-2.5 py-1 text-xs text-zinc-300 transition hover:bg-rose-600 hover:text-white"
+                        disabled={submitting}
+                        className="rounded-lg bg-zinc-700 px-2.5 py-1 text-xs text-zinc-300 transition hover:bg-rose-600 hover:text-white disabled:opacity-50"
                       >
                         Delete
                       </button>
