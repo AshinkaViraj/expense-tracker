@@ -13,9 +13,15 @@ interface Transaction {
   date: string;
 }
 
+interface ExpenseTrackerProps {
+  readonlyMode?: boolean;
+}
+
 const CATEGORIES = ["Food", "Bills", "Transport", "Salary", "Shopping", "Other"];
 
-export default function ExpenseTracker() {
+export default function ExpenseTracker({
+  readonlyMode = false,
+}: ExpenseTrackerProps) {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [title, setTitle] = useState("");
   const [amount, setAmount] = useState("");
@@ -37,10 +43,10 @@ export default function ExpenseTracker() {
 
   // Transactions වෙනස් වෙන හැම වෙලාවකම localStorage එකේ save කරන්න
   useEffect(() => {
-    if (loaded) {
+    if (loaded && !readonlyMode) {
       localStorage.setItem("expense-tracker-data", JSON.stringify(transactions));
     }
-  }, [transactions, loaded]);
+  }, [transactions, loaded, readonlyMode]);
 
   const resetForm = () => {
     setTitle("");
@@ -52,6 +58,7 @@ export default function ExpenseTracker() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (readonlyMode) return;
     const numericAmount = parseFloat(amount);
     if (!title.trim() || isNaN(numericAmount) || numericAmount <= 0) return;
 
@@ -87,6 +94,7 @@ export default function ExpenseTracker() {
   };
 
   const handleStartEdit = (tx: Transaction) => {
+    if (readonlyMode) return;
     setEditingId(tx.id);
     setTitle(tx.title);
     setAmount(String(tx.amount));
@@ -95,6 +103,7 @@ export default function ExpenseTracker() {
   };
 
   const handleDelete = (id: string) => {
+    if (readonlyMode) return;
     setTransactions((prev) => prev.filter((tx) => tx.id !== id));
     if (editingId === id) {
       resetForm();
@@ -167,9 +176,16 @@ export default function ExpenseTracker() {
 
   return (
     <div className="w-full max-w-2xl space-y-6 rounded-2xl bg-zinc-900 p-6 text-white shadow-2xl">
-      <h1 className="text-center text-2xl font-bold tracking-tight">
-        Expense Tracker
-      </h1>
+      <div className="flex items-center justify-center gap-3">
+        <h1 className="text-center text-2xl font-bold tracking-tight">
+          Expense Tracker
+        </h1>
+        {readonlyMode && (
+          <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-xs font-medium text-amber-400">
+            View Only
+          </span>
+        )}
+      </div>
 
       {/* Summary Cards */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -232,61 +248,63 @@ export default function ExpenseTracker() {
         </div>
       )}
 
-      {/* Add / Edit Transaction Form */}
-      <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <input
-          type="text"
-          placeholder="Title (e.g., Lunch, Salary)"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          className="rounded-xl bg-zinc-800 px-4 py-2.5 text-sm outline-none ring-zinc-700 focus:ring-2"
-        />
-        <input
-          type="number"
-          step="0.01"
-          placeholder="Amount (Rs.)"
-          value={amount}
-          onChange={(e) => setAmount(e.target.value)}
-          className="rounded-xl bg-zinc-800 px-4 py-2.5 text-sm outline-none ring-zinc-700 focus:ring-2"
-        />
-        <select
-          value={type}
-          onChange={(e) => setType(e.target.value as TransactionType)}
-          className="rounded-xl bg-zinc-800 px-4 py-2.5 text-sm outline-none ring-zinc-700 focus:ring-2"
-        >
-          <option value="expense">Expense</option>
-          <option value="income">Income</option>
-        </select>
-        <select
-          value={category}
-          onChange={(e) => setCategory(e.target.value)}
-          className="rounded-xl bg-zinc-800 px-4 py-2.5 text-sm outline-none ring-zinc-700 focus:ring-2"
-        >
-          {CATEGORIES.map((cat) => (
-            <option key={cat} value={cat}>
-              {cat}
-            </option>
-          ))}
-        </select>
-
-        <div className="sm:col-span-2 flex gap-2">
-          <button
-            type="submit"
-            className="flex-1 rounded-xl bg-amber-500 py-2.5 text-sm font-semibold text-black transition hover:bg-amber-400 active:scale-[0.99]"
+      {/* Add / Edit Transaction Form (hidden in readonlyMode) */}
+      {!readonlyMode && (
+        <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <input
+            type="text"
+            placeholder="Title (e.g., Lunch, Salary)"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            className="rounded-xl bg-zinc-800 px-4 py-2.5 text-sm outline-none ring-zinc-700 focus:ring-2"
+          />
+          <input
+            type="number"
+            step="0.01"
+            placeholder="Amount (Rs.)"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            className="rounded-xl bg-zinc-800 px-4 py-2.5 text-sm outline-none ring-zinc-700 focus:ring-2"
+          />
+          <select
+            value={type}
+            onChange={(e) => setType(e.target.value as TransactionType)}
+            className="rounded-xl bg-zinc-800 px-4 py-2.5 text-sm outline-none ring-zinc-700 focus:ring-2"
           >
-            {editingId ? "Update Transaction" : "Add Transaction"}
-          </button>
-          {editingId && (
+            <option value="expense">Expense</option>
+            <option value="income">Income</option>
+          </select>
+          <select
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            className="rounded-xl bg-zinc-800 px-4 py-2.5 text-sm outline-none ring-zinc-700 focus:ring-2"
+          >
+            {CATEGORIES.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+
+          <div className="sm:col-span-2 flex gap-2">
             <button
-              type="button"
-              onClick={resetForm}
-              className="rounded-xl bg-zinc-700 px-4 py-2.5 text-sm font-medium text-zinc-200 transition hover:bg-zinc-600"
+              type="submit"
+              className="flex-1 rounded-xl bg-amber-500 py-2.5 text-sm font-semibold text-black transition hover:bg-amber-400 active:scale-[0.99]"
             >
-              Cancel
+              {editingId ? "Update Transaction" : "Add Transaction"}
             </button>
-          )}
-        </div>
-      </form>
+            {editingId && (
+              <button
+                type="button"
+                onClick={resetForm}
+                className="rounded-xl bg-zinc-700 px-4 py-2.5 text-sm font-medium text-zinc-200 transition hover:bg-zinc-600"
+              >
+                Cancel
+              </button>
+            )}
+          </div>
+        </form>
+      )}
 
       {/* Search & Category Filter */}
       <div className="space-y-3 border-t border-zinc-800 pt-4">
@@ -369,18 +387,22 @@ export default function ExpenseTracker() {
                     {tx.type === "income" ? "+" : "-"}
                     {formatLKR(tx.amount)}
                   </span>
-                  <button
-                    onClick={() => handleStartEdit(tx)}
-                    className="rounded-lg bg-zinc-700 px-2.5 py-1 text-xs text-amber-300 transition hover:bg-amber-500 hover:text-black"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    onClick={() => handleDelete(tx.id)}
-                    className="rounded-lg bg-zinc-700 px-2.5 py-1 text-xs text-zinc-300 transition hover:bg-rose-600 hover:text-white"
-                  >
-                    Delete
-                  </button>
+                  {!readonlyMode && (
+                    <>
+                      <button
+                        onClick={() => handleStartEdit(tx)}
+                        className="rounded-lg bg-zinc-700 px-2.5 py-1 text-xs text-amber-300 transition hover:bg-amber-500 hover:text-black"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        onClick={() => handleDelete(tx.id)}
+                        className="rounded-lg bg-zinc-700 px-2.5 py-1 text-xs text-zinc-300 transition hover:bg-rose-600 hover:text-white"
+                      >
+                        Delete
+                      </button>
+                    </>
+                  )}
                 </div>
               </li>
             ))}
