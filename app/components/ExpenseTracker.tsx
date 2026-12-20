@@ -18,7 +18,14 @@ interface ExpenseTrackerProps {
   readonlyMode?: boolean;
 }
 
-const CATEGORIES = ["Food", "Bills", "Transport", "Salary", "Shopping", "Other"];
+const CATEGORIES = [
+  "Fertilizer",
+  "Items",
+  "Transport",
+  "Salary",
+  "Insecticides",
+  "Other",
+];
 
 export default function ExpenseTracker({
   readonlyMode = false,
@@ -27,7 +34,7 @@ export default function ExpenseTracker({
   const [title, setTitle] = useState("");
   const [amount, setAmount] = useState("");
   const [type, setType] = useState<TransactionType>("expense");
-  const [category, setCategory] = useState("Food");
+  const [category, setCategory] = useState("Fertilizer");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [filterCategory, setFilterCategory] = useState("All");
@@ -69,7 +76,7 @@ export default function ExpenseTracker({
     setTitle("");
     setAmount("");
     setType("expense");
-    setCategory("Food");
+    setCategory("Fertilizer");
     setEditingId(null);
   };
 
